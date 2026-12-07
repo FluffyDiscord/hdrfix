@@ -1,0 +1,40 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    env:
+      ARCHIVE: hdrfix-${{ github.ref_name }}-linux-x86_64.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the toolchain and libclang for the JPEG XR bindings
+        run: |
+          rustup toolchain install nightly --profile minimal
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-dev
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Convert a sample on Debian trixie
+        run: >
+          docker run --rm -v "$PWD:/hdrfix" -w /hdrfix debian:trixie-slim
+          sh -c 'target/release/hdrfix --tone-map=mshist --post-gamma=0.85 --shadows=22 --color-map=desaturate samples/eagle-hdr.jxr /tmp/eagle.png && test -s /tmp/eagle.png'
+
+      - name: Pack
+        run: |
+          tar -czf "$ARCHIVE" -C target/release hdrfix
+          sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" --title "$GITHUB_REF_NAME" --notes "Linux x86_64 build with the mshist tone map."
